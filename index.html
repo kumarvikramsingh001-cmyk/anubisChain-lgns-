@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AnubisChain Explorer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-5xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-emerald-900/50 pb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-emerald-400 tracking-tight">AnubisChain Explorer</h1>
+        <p class="text-sm text-slate-400">Lightweight EVM Explorer • Chain ID: <span id="chainIdDisplay" class="text-emerald-300 font-mono">6714</span></p>
+      </div>
+      <div class="flex items-center gap-2">
+        <select id="networkSelect" class="bg-slate-900 border border-emerald-800/60 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-400">
+          <option value="mainnet">Anubis Mainnet (6714)</option>
+          <option value="testnet">Anubis Testnet (2526)</option>
+          <option value="custom">Custom RPC URL</option>
+        </select>
+        <input id="customRpcInput" type="text" placeholder="https://rpc..." class="hidden bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm w-56 focus:outline-none focus:border-emerald-400" />
+        <button onclick="connectRpc()" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm transition">Connect</button>
+      </div>
+    </div>
+
+    <!-- Live Network Stats -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 my-6">
+      <div class="bg-slate-900/90 border border-emerald-900/40 rounded-xl p-4">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Latest Block</p>
+        <p id="latestBlock" class="text-2xl font-bold text-emerald-400 font-mono mt-1">Loading...</p>
+      </div>
+      <div class="bg-slate-900/90 border border-emerald-900/40 rounded-xl p-4">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Gas Price</p>
+        <p id="gasPrice" class="text-2xl font-bold text-slate-100 font-mono mt-1">Loading...</p>
+      </div>
+      <div class="bg-slate-900/90 border border-emerald-900/40 rounded-xl p-4">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Native Currency</p>
+        <p id="nativeSymbol" class="text-2xl font-bold text-emerald-300 font-mono mt-1">gasDAI</p>
+      </div>
+    </div>
+
+    <!-- Search Bar -->
+    <div class="bg-slate-900 border border-emerald-800/50 rounded-xl p-4 mb-6">
+      <label class="block text-xs uppercase tracking-wider text-slate-400 mb-2">Search Address, Tx Hash, or Block Number</label>
+      <div class="flex flex-col sm:flex-row gap-2">
+        <input id="searchInput" type="text" placeholder="0x... (Wallet / Tx Hash) or Block Number (e.g. 20201824)" class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-4 py-3 text-sm font-mono focus:outline-none focus:border-emerald-400" />
+        <button onclick="handleSearch()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-6 py-3 rounded-lg text-sm transition">Search</button>
+      </div>
+    </div>
+
+    <!-- Results Area -->
+    <div id="statusBox" class="hidden mb-4 p-4 rounded-xl text-sm"></div>
+    <div id="resultContainer" class="space-y-6"></div>
+  </div>
+
+  <script>
+    const NETWORKS = {
+      mainnet: { rpc: "https://rpc.anubispace.org", chainId: 6714, symbol: "gasDAI" },
+      testnet: { rpc: "https://test-rpc.anubispace.org", chainId: 2526, symbol: "ANUBI" }
+    };
+
+    let provider;
+    let currentSymbol = "gasDAI";
+
+    document.getElementById("networkSelect").addEventListener("change", (e) => {
+      const customInput = document.getElementById("customRpcInput");
+      if (e.target.value === "custom") {
+        customInput.classList.remove("hidden");
+      } else {
+        customInput.classList.add("hidden");
+        connectRpc();
+      }
+    });
+
+    async function connectRpc() {
+      const mode = document.getElementById("networkSelect").value;
+      let rpcUrl = NETWORKS.mainnet.rpc;
+      currentSymbol = NETWORKS.mainnet.symbol;
+
+      if (mode === "testnet") {
+        rpcUrl = NETWORKS.testnet.rpc;
+        currentSymbol = NETWORKS.testnet.symbol;
+      } else if (mode === "custom") {
+        rpcUrl = document.getElementById("customRpcInput").value.trim();
+        currentSymbol = "TOKEN";
+      }
+
+      try {
+        provider = new ethers.JsonRpcProvider(rpcUrl);
+        const network = await provider.getNetwork();
+        document.getElementById("chainIdDisplay").textContent = network.chainId.toString();
+        document.getElementById("nativeSymbol").textContent = currentSymbol;
+        await refreshStats();
+        clearStatus();
+      } catch (err) {
+        showStatus("Failed to connect to RPC: " + err.message, true);
+      }
+    }
+
+    async function refreshStats() {
+      if (!provider) return;
+      try {
+        const [blockNum, feeData] = await Promise.all([
+          provider.getBlockNumber(),
+          provider.getFeeData()
+        ]);
+        document.getElementById("latestBlock").textContent = blockNum.toLocaleString();
+        const gwei = feeData.gasPrice ? Number(ethers.formatUnits(feeData.gasPrice, "gwei")).toFixed(2) : "0";
+        document.getElementById("gasPrice").textContent = `${gwei} Gwei`;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    function showStatus(msg, isError = false) {
+      const box = document.getElementById("statusBox");
+      box.textContent = msg;
+      box.className = `mb-4 p-4 rounded-xl text-sm ${isError ? "bg-red-950/70 border border-red-700 text-red-200" : "bg-emerald-950/70 border border-emerald-700 text-emerald-200"}`;
+      box.classList.remove("hidden");
+    }
+
+    function clearStatus() {
+      document.getElementById("statusBox").classList.add("hidden");
+    }
+
+    async function handleSearch() {
+      const query = document.getElementById("searchInput").value.trim();
+      const container = document.getElementById("resultContainer");
+      container.innerHTML = "";
+      if (!query) return;
+
+      showStatus("Querying AnubisChain...");
+
+      try {
+        if (/^0x[a-fA-F0-9]{40}$/.test(query)) {
+          await renderAddress(query);
+        } else if (/^0x[a-fA-F0-9]{64}$/.test(query)) {
+          await renderTransaction(query);
+        } else if (/^\d+$/.test(query)) {
+          await renderBlock(Number(query));
+        } else {
+          showStatus("Invalid input. Enter a 42-char wallet/contract address, 66-char tx hash, or block number.", true);
+          return;
+        }
+        clearStatus();
+      } catch (err) {
+        showStatus("Error: " + err.message, true);
+      }
+    }
+
+    async function renderAddress(address) {
+      const [balance, txCount, code] = await Promise.all([
+        provider.getBalance(address),
+        provider.getTransactionCount(address),
+        provider.getCode(address)
+      ]);
+      const isContract = code !== "0x";
+      const formattedBal = ethers.formatEther(balance);
+
+      document.getElementById("resultContainer").innerHTML = `
+        <div class="bg-slate-900 border border-emerald-800/50 rounded-xl p-6 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-lg font-semibold text-emerald-400">${isContract ? "Smart Contract" : "Wallet Address"}</h2>
+            <span class="text-xs px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 border border-emerald-700">${isContract ? "Contract" : "EOA Wallet"}</span>
+          </div>
+          <p class="font-mono text-sm break-all text-slate-300">${address}</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+            <div class="bg-slate-950 p-4 rounded-lg border border-slate-800">
+              <p class="text-xs text-slate-400">Native Balance</p>
+              <p class="text-xl font-bold font-mono text-emerald-300 mt-1">${formattedBal} ${currentSymbol}</p>
+            </div>
+            <div class="bg-slate-950 p-4 rounded-lg border border-slate-800">
+              <p class="text-xs text-slate-400">Outgoing Transactions (Nonce)</p>
+              <p class="text-xl font-bold font-mono text-slate-100 mt-1">${txCount}</p>
+            </div>
+          </div>
+
+          <!-- ERC-20 Token Balance Lookup -->
+          <div class="pt-4 border-t border-slate-800">
+            <label class="block text-xs uppercase tracking-wider text-slate-400 mb-2">Check ERC-20 Token Balance (e.g. LGNS / AiLGNS Contract)</label>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="tokenContractInput" type="text" placeholder="Paste ERC-20 Token Contract Address (0x...)" class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-emerald-400" />
+              <button onclick="checkTokenBalance('${address}')" class="bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm">Check Token</button>
+            </div>
+            <p id="tokenBalanceResult" class="mt-2 text-sm font-mono text-emerald-300"></p>
+          </div>
+        </div>
+      `;
+    }
+
+    async function checkTokenBalance(walletAddress) {
+      const tokenAddr = document.getElementById("tokenContractInput").value.trim();
+      const out = document.getElementById("tokenBalanceResult");
+      if (!/^0x[a-fA-F0-9]{40}$/.test(tokenAddr)) {
+        out.textContent = "Enter a valid ERC-20 contract address.";
+        return;
+      }
+      out.textContent = "Fetching token balance...";
+      try {
+        const abi = [
+          "function balanceOf(address) view returns (uint256)",
+          "function decimals() view returns (uint8)",
+          "function symbol() view returns (string)"
+        ];
+        const contract = new ethers.Contract(tokenAddr, abi, provider);
+        const [rawBal, decimals, symbol] = await Promise.all([
+          contract.balanceOf(walletAddress),
+          contract.decimals(),
+          contract.symbol()
+        ]);
+        out.textContent = `Balance: ${ethers.formatUnits(rawBal, decimals)} ${symbol}`;
+      } catch (err) {
+        out.textContent = "Could not read ERC-20 token: " + err.message;
+      }
+    }
+
+    async function renderTransaction(hash) {
+      const [tx, receipt] = await Promise.all([
+        provider.getTransaction(hash),
+        provider.getTransactionReceipt(hash)
+      ]);
+      if (!tx) {
+        showStatus("Transaction not found on this network.", true);
+        return;
+      }
+      const statusText = receipt ? (receipt.status === 1 ? "Success" : "Failed") : "Pending";
+      const statusColor = receipt ? (receipt.status === 1 ? "text-emerald-400" : "text-red-400") : "text-amber-400";
+
+      document.getElementById("resultContainer").innerHTML = `
+        <div class="bg-slate-900 border border-emerald-800/50 rounded-xl p-6 space-y-3 text-sm">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h2 class="text-lg font-semibold text-emerald-400">Transaction Details</h2>
+            <span class="font-bold ${statusColor}">${statusText}</span>
+          </div>
+          <div><span class="text-slate-400">Hash:</span> <span class="font-mono break-all">${tx.hash}</span></div>
+          <div><span class="text-slate-400">Block:</span> <span class="font-mono">${tx.blockNumber ?? "Pending"}</span></div>
+          <div><span class="text-slate-400">From:</span> <span class="font-mono break-all text-emerald-300">${tx.from}</span></div>
+          <div><span class="text-slate-400">To:</span> <span class="font-mono break-all text-emerald-300">${tx.to ?? "Contract Creation"}</span></div>
+          <div><span class="text-slate-400">Value:</span> <span class="font-mono">${ethers.formatEther(tx.value)} ${currentSymbol}</span></div>
+          <div><span class="text-slate-400">Gas Used:</span> <span class="font-mono">${receipt ? receipt.gasUsed.toString() : "Pending"}</span></div>
+        </div>
+      `;
+    }
+
+    async function renderBlock(blockNum) {
+      const block = await provider.getBlock(blockNum);
+      if (!block) {
+        showStatus("Block not found.", true);
+        return;
+      }
+      const date = new Date(block.timestamp * 1000).toLocaleString();
+      document.getElementById("resultContainer").innerHTML = `
+        <div class="bg-slate-900 border border-emerald-800/50 rounded-xl p-6 space-y-3 text-sm">
+          <h2 class="text-lg font-semibold text-emerald-400 border-b border-slate-800 pb-3">Block #${block.number}</h2>
+          <div><span class="text-slate-400">Timestamp:</span> <span>${date}</span></div>
+          <div><span class="text-slate-400">Block Hash:</span> <span class="font-mono break-all">${block.hash}</span></div>
+          <div><span class="text-slate-400">Validator / Miner:</span> <span class="font-mono break-all">${block.miner}</span></div>
+          <div><span class="text-slate-400">Transactions Count:</span> <span class="font-mono text-emerald-300">${block.transactions.length}</span></div>
+          <div><span class="text-slate-400">Gas Used:</span> <span class="font-mono">${block.gasUsed.toString()}</span></div>
+        </div>
+      `;
+    }
+
+    connectRpc();
+    setInterval(refreshStats, 5000);
+  </script>
+</body>
+</html>
